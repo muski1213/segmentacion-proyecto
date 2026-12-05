@@ -6,7 +6,6 @@ import plotly.express as px
 
 st.set_page_config(page_title="Andes Retail: Explorador & Clasificador", layout="wide")
 
-# Diccionario global de Perfiles de Negocio
 perfiles_negocio = {
     0: {
         "Etiqueta": "VIP / Champions",
@@ -30,28 +29,27 @@ perfiles_negocio = {
     }
 }
 
-# Cargar los componentes del modelo
 @st.cache_resource
 def load_model_assets():
     try:
         modelo = joblib.load('modelo.joblib')
         encoder = joblib.load('encoder.joblib')
-        imputer = joblib.load('imputer.joblib')
-        return modelo, encoder, imputer
+        return modelo, encoder
     except Exception as e:
         st.error(f"Error al cargar los componentes .joblib del modelo: {e}")
-        return None, None, None
+        return None, None
 
-# Cargar los datos históricos segmentados
 @st.cache_data
 def load_historical_data():
     try:
         df = pd.read_csv('andes_retail_segmentado.csv')
+        if 'Segmento' not in df.columns and 'Cluster' in df.columns:
+            df['Segmento'] = df['Cluster']
         return df
-    except Exception as e:
-        st.warning("No se encontró el dataset segmentado localmente. Generando datos simulados para la visualización...")
-        # Generación de datos simulados estructurados
-        dummy_data = pd.DataFrame({
+    except Exception:
+        st.warning("No se encontró 'andes_retail_segmentado.csv'. Generando datos simulados para visualización...")
+        np.random.seed(42)
+        return pd.DataFrame({
             'CustomerID': [f'CLI-{10000+i}' for i in range(200)],
             'Pais': np.random.choice(['Perú', 'Chile', 'Colombia', 'México', 'Argentina'], size=200),
             'Categoria_Favorita': np.random.choice(['Salud y Belleza', 'Hogar y Decoración', 'Moda y Accesorios', 'Deportes', 'Tecnología'], size=200),
@@ -65,97 +63,69 @@ def load_historical_data():
             'Puntaje_Satisfaccion': np.random.randint(1, 6, size=200),
             'Segmento': np.random.randint(0, 4, size=200)
         })
-        return dummy_data
 
-modelo, encoder, imputer = load_model_assets()
+modelo, encoder = load_model_assets()
 df_historico = load_historical_data()
 
-# Asegurar que el perfil comercial esté mapeado en el DataFrame
 if 'Perfil_Cliente' not in df_historico.columns:
-    df_historico['Perfil_Cliente'] = df_historico['Segmento'].map(lambda x: perfiles_negocio.get(x, perfiles_negocio[3])['Etiqueta'])
+    df_historico['Perfil_Cliente'] = df_historico['Segmento'].map(
+        lambda x: perfiles_negocio.get(int(x), perfiles_negocio[3])['Etiqueta']
+    )
 
-# Título General de la App
 st.title("🎯 Aplicación Ejecutiva: Análisis de Clientes Andes")
-st.write("Esta herramienta interactiva permite realizar análisis de clústeres mediante visualizaciones personalizadas y clasificar nuevos clientes usando Machine Learning.")
+st.write("Explora los clústeres de forma interactiva y clasifica nuevos clientes en tiempo real.")
+st.markdown("---")
 
-st.markdown("--- ")
-
-# ========================================== 
-# REQUERIMIENTO 1: EXPLORACIÓN VISUAL CON EJES DINÁMICOS
-# ==========================================
+# 1. EXPLORACIÓN VISUAL
 st.header("📈 1. Exploración Dinámica e Interactiva de Clústeres")
-st.write("Selecciona las variables que deseas asignar a los ejes del gráfico para analizar de forma personalizada la separación espacial de los perfiles comerciales.")
 
-# Columnas disponibles para graficar
 num_cols_visualizacion = [
-    'Antiguedad_Meses',
-    'Recencia_Dias',
-    'Frecuencia_Compras',
-    'Gasto_Total_USD',
-    'Articulos_Por_Orden',
-    'Descuento_Promedio_Pct',
-    'Puntaje_Satisfaccion'
+    col for col in [
+        'Antiguedad_Meses', 'Recencia_Dias', 'Frecuencia_Compras',
+        'Gasto_Total_USD', 'Articulos_Por_Orden', 'Descuento_Promedio_Pct',
+        'Puntaje_Satisfaccion'
+    ] if col in df_historico.columns
 ]
 
 col_visual1, col_visual2, col_visual3 = st.columns(3)
 with col_visual1:
-    eje_x = st.selectbox("Variable para el Eje X (Horizontal):", num_cols_visualizacion, index=3) # Por defecto: Gasto_Total_USD
+    eje_x = st.selectbox("Variable para el Eje X:", num_cols_visualizacion, index=min(3, len(num_cols_visualizacion)-1))
 with col_visual2:
-    eje_y = st.selectbox("Variable para el Eje Y (Vertical):", num_cols_visualizacion, index=2) # Por defecto: Frecuencia_Compras
+    eje_y = st.selectbox("Variable para el Eje Y:", num_cols_visualizacion, index=min(2, len(num_cols_visualizacion)-1))
 with col_visual3:
     tipo_grafico = st.radio("Estilo de Gráfico:", ["Dispersión 2D", "Dispersión 3D"], horizontal=True)
 
+hover_disponibles = [c for c in ['CustomerID', 'Pais', 'Canal_Principal', 'Puntaje_Satisfaccion'] if c in df_historico.columns]
+
 if tipo_grafico == "Dispersión 2D":
     fig = px.scatter(
-        df_historico,
-        x=eje_x,
-        y=eje_y,
-        color='Perfil_Cliente',
-        hover_data=['CustomerID', 'Pais', 'Canal_Principal', 'Puntaje_Satisfaccion'],
-        title=f"Gráfico 2D: {eje_x} vs. {eje_y}",
-        labels={eje_x: eje_x.replace('_', ' '), eje_y: eje_y.replace('_', ' '), 'Perfil_Cliente': 'Perfil comercial'},
-        opacity=0.85,
-        height=600
+        df_historico, x=eje_x, y=eje_y, color='Perfil_Cliente',
+        hover_data=hover_disponibles, title=f"Gráfico 2D: {eje_x} vs. {eje_y}",
+        opacity=0.85, height=600
     )
 else:
-    # Eje Z predeterminado en caso de visualización en 3D (ej. Antigüedad)
-    eje_z = 'Antiguedad_Meses'
+    eje_z = 'Antiguedad_Meses' if 'Antiguedad_Meses' in num_cols_visualizacion else num_cols_visualizacion[0]
     fig = px.scatter_3d(
-        df_historico,
-        x=eje_x,
-        y=eje_y,
-        z=eje_z,
-        color='Perfil_Cliente',
-        hover_data=['CustomerID', 'Pais', 'Canal_Principal', 'Puntaje_Satisfaccion'],
-        title=f"Gráfico 3D: {eje_x} vs. {eje_y} vs. {eje_z}",
-        labels={eje_x: eje_x.replace('_', ' '), eje_y: eje_y.replace('_', ' '), eje_z: eje_z.replace('_', ' '), 'Perfil_Cliente': 'Perfil comercial'},
-        opacity=0.85,
-        height=700
+        df_historico, x=eje_x, y=eje_y, z=eje_z, color='Perfil_Cliente',
+        hover_data=hover_disponibles, title=f"Gráfico 3D: {eje_x} vs. {eje_y} vs. {eje_z}",
+        opacity=0.85, height=700
     )
 
 st.plotly_chart(fig, use_container_width=True)
+st.markdown("---")
 
-st.markdown("--- ")
-
-# ========================================== 
-# REQUERIMIENTO 2: FORMULARIO DE CLASIFICACIÓN
-# ==========================================
+# 2. FORMULARIO DE CLASIFICACIÓN
 st.header("🔮 2. Clasificador en Tiempo Real de Nuevos Clientes")
-st.write("Rellena el formulario interactivo con el perfil comercial o biométrico de un nuevo prospecto para predecir de forma inmediata a qué segmento pertenece.")
 
 num_features = [
-    'Antiguedad_Meses',
-    'Recencia_Dias',
-    'Frecuencia_Compras',
-    'Gasto_Total_USD',
-    'Articulos_Por_Orden',
-    'Descuento_Promedio_Pct',
+    'Antiguedad_Meses', 'Recencia_Dias', 'Frecuencia_Compras',
+    'Gasto_Total_USD', 'Articulos_Por_Orden', 'Descuento_Promedio_Pct',
     'Puntaje_Satisfaccion'
 ]
 cat_features = ['Pais', 'Categoria_Favorita', 'Canal_Principal']
 
-if modelo is None:
-    st.error("Los archivos serializados (.joblib) del modelo de Machine Learning no están disponibles localmente. Sube 'modelo.joblib', 'encoder.joblib' e 'imputer.joblib' al servidor para activar el formulario.")
+if modelo is None or encoder is None:
+    st.error("Faltan 'modelo.joblib' o 'encoder.joblib' en el repositorio o no son compatibles con el entorno.")
 else:
     with st.form("nuevo_cliente_form"):
         st.markdown("### Variables Numéricas de Comportamiento")
@@ -169,7 +139,7 @@ else:
             input_articulos = st.slider("Artículos promedio adquiridos por orden:", 1.0, 15.0, 3.5, step=0.1)
             input_descuento = st.slider("Descuento Promedio recibido (%):", 0.0, 50.0, 12.0, step=0.5)
             input_satisfaccion = st.select_slider("Puntaje de Satisfacción reportado (1 al 5):", options=[1, 2, 3, 4, 5], value=4)
-        
+
         st.markdown("### Variables Demográficas e Interacción")
         col_form3, col_form4, col_form5 = st.columns(3)
         with col_form3:
@@ -178,12 +148,11 @@ else:
             input_categoria = st.selectbox("Categoría Favorita de compras:", ["Salud y Belleza", "Hogar y Decoración", "Moda y Accesorios", "Deportes", "Tecnología"])
         with col_form5:
             input_canal = st.selectbox("Canal principal de contacto:", ["App Móvil", "Web Desktop", "Social Commerce"])
-        
+
         submit_button = st.form_submit_button(label="⚡ Clasificar y Generar Estrategia")
-    
+
     if submit_button:
         try:
-            # Construir DataFrame con una sola fila para predicción
             datos_nuevos = pd.DataFrame([{
                 'Antiguedad_Meses': float(input_antiguedad),
                 'Recencia_Dias': float(input_recencia),
@@ -197,10 +166,10 @@ else:
                 'Canal_Principal': input_canal
             }])
 
-            # 1. Imputación para control de errores robusto
-            datos_nuevos[num_features] = imputer.transform(datos_nuevos[num_features])
+            # Imputación segura en pandas (evita errores internos de SimpleImputer entre versiones)
+            datos_nuevos[num_features] = datos_nuevos[num_features].apply(pd.to_numeric, errors='coerce').fillna(0.0)
+            datos_nuevos[cat_features] = datos_nuevos[cat_features].fillna("Desconocido").astype(str)
 
-            # 2. Escalamiento utilizando parámetros poblacionales originales para consistencia espacial
             means_dict = {
                 'Antiguedad_Meses': 19.3, 'Recencia_Dias': 64.2, 'Frecuencia_Compras': 8.2,
                 'Gasto_Total_USD': 853.4, 'Articulos_Por_Orden': 4.1, 'Descuento_Promedio_Pct': 12.8,
@@ -216,31 +185,29 @@ else:
             for col in num_features:
                 df_num_scaled[f"{col}_scaled"] = (datos_nuevos[col] - means_dict[col]) / stds_dict[col]
 
-            # 3. Codificación One-Hot para las categóricas
             X_cat_encoded = encoder.transform(datos_nuevos[cat_features])
+            if hasattr(X_cat_encoded, "toarray"):
+                X_cat_encoded = X_cat_encoded.toarray()
+
             columnas_categoricas_encoded = list(encoder.get_feature_names_out(cat_features))
             df_cat_encoded = pd.DataFrame(X_cat_encoded, columns=columnas_categoricas_encoded)
 
-            # 4. Concatenación final alineada con el modelo
             df_input = pd.concat([df_num_scaled, df_cat_encoded], axis=1)
             columnas_modelo = [f"{c}_scaled" for c in num_features] + columnas_categoricas_encoded
             df_input = df_input[columnas_modelo]
 
-            # 5. Ejecutar predicción con el clasificador K-Means
-            cluster_predicho = modelo.predict(df_input.values)[0]
-            info_cluster = perfiles_negocio[cluster_predicho]
+            cluster_predicho = int(modelo.predict(df_input.values)[0])
+            info_cluster = perfiles_negocio.get(cluster_predicho, perfiles_negocio[3])
 
-            # 6. Mostrar Resultados de Negocio de manera elegante
             st.success(f"### Resultado: ¡Cliente Clasificado en el Clúster {cluster_predicho}!")
-            
             col_res1, col_res2 = st.columns([1, 2])
             with col_res1:
                 st.metric(label="Perfil Identificado", value=info_cluster['Etiqueta'])
             with col_res2:
                 st.write(f"**Descripción del Perfil:** {info_cluster['Descripción']}")
-            
+
             st.markdown("#### 🎯 Propuesta de Acción Comercial:")
             st.info(info_cluster['Estrategia'])
-            
+
         except Exception as e:
             st.error(f"Ha ocurrido un error en el procesamiento de la simulación: {e}")
